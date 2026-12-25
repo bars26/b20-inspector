@@ -3,7 +3,8 @@
 // and tops them up with the blocks the index has not reached yet.
 import { getAddress, parseAbiItem, toEventSelector, type Address, type Log } from "viem";
 import { B20_FACTORY, factoryAbi } from "./b20.ts";
-import { HistoryUnavailableError, getLogsChunked, isHistoryError, type NetworkId, type Rpc } from "./rpc.ts";
+import { HistoryUnavailableError, getLogsChunked, isHistoryError, type BlockTime, type NetworkId, type Rpc } from "./rpc.ts";
+import { blockTime, type Timeline } from "./blocktime.ts";
 import { identityKey } from "./identity.ts";
 
 /** [address, block, variant (0 asset, 1 stablecoin), name, symbol, decimals, creator, via ("" when direct)] */
@@ -16,21 +17,20 @@ export interface IndexMeta {
   toBlock: number;
   count: number;
   updatedAt: string;
-  /** Block/timestamp pair; Base blocks are exactly 2s apart, so any block's time follows from it. */
-  anchor: { block: number; timestamp: number };
+  /** toBlock and its time. */
+  anchor: BlockTime;
+  /** Gives the time of any block; ends at `anchor`. Missing in files published before 2026-12-24. */
+  timeline?: Timeline;
 }
 
 /** Clone counts keyed by identityKey: [count, first token, first block]. */
 export type CloneStats = Record<string, [number, Address, number]>;
 
 export const RECENT_DAYS = 7;
-const BLOCKS_PER_DAY = 43_200;
 /** Deployers below this many launches are left out of deployers.json. */
 export const SERIAL_MIN = 3;
 /** A symbol or name shared by this many B20 tokens counts as a warning; a single duplicate is often a coincidence. */
 export const CLONE_WARN = 3;
-
-export const blockTime = (meta: Pick<IndexMeta, "anchor">, block: number) => meta.anchor.timestamp + (block - meta.anchor.block) * 2;
 
 const createdEvent = factoryAbi.filter((x) => x.type === "event");
 
@@ -118,8 +118,8 @@ export interface Derived {
   deployers: Record<string, number>;
 }
 
-/** Files the browser loads, computed from the full row list (sorted by block). */
-export function derive(rows: Row[], toBlock: number): Derived {
+/** Files the browser loads, computed from the full row list (sorted by block). `timeline` ends at the last indexed block. */
+export function derive(rows: Row[], timeline: Timeline): Derived {
   const symbols: CloneStats = {};
   const names: CloneStats = {};
   const deployers: Record<string, number> = {};
@@ -138,8 +138,8 @@ export function derive(rows: Row[], toBlock: number): Derived {
   // Only collisions and serial deployers are interesting; dropping the rest keeps the files small.
   for (const stats of [symbols, names]) for (const k of Object.keys(stats)) if (stats[k][0] < 2) delete stats[k];
   for (const k of Object.keys(deployers)) if (deployers[k] < SERIAL_MIN) delete deployers[k];
-  const since = toBlock - RECENT_DAYS * BLOCKS_PER_DAY;
-  return { recent: rows.filter((r) => r[1] > since), symbols, names, deployers };
+  const since = timeline[timeline.length - 1].timestamp - RECENT_DAYS * 86_400;
+  return { recent: rows.filter((r) => blockTime(timeline, r[1]) > since), symbols, names, deployers };
 }
 
 export { HistoryUnavailableError };

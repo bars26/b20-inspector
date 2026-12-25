@@ -26,6 +26,7 @@ The verdict engine (`src/verdict.ts`) is a pure function of the on-chain snapsho
 The feed reads a factory index that a GitHub Actions workflow (`.github/workflows/index.yml`) extends every 15 minutes:
 
 - `scripts/build-index.ts` scans `B20Created` events, finds each creator from the creation transaction, and writes `meta`, `recent`, `symbols`, `names` and `deployers` JSON. For ERC-4337 bundles, the creator is the smart account from the `UserOperationEvent`, not the bundler.
+- Dates come from real block/timestamp pairs kept in `meta.json` (`src/blocktime.ts`), not from a fixed block time: Base went from 2 s to 0.2 s blocks on 2026-11-05 (Sepolia on 2026-10-21). Each run checks the new blocks against the chain and adds a pair when the spacing changes.
 - The files go to the `data` branch as a single force-pushed commit, and the site fetches them from raw.githubusercontent.com. Vercel ignores that branch (`vercel.json`).
 - The browser reads the blocks the index has not reached yet straight from the chain, so the feed stays current between runs.
 
@@ -39,7 +40,7 @@ Everything runs in the browser against free public RPCs. There is no backend and
 2. The creation block, found by a parallel search over `isB20Initialized(token)` at historical blocks (archive `eth_call` via drpc / mainnet.base.org).
 3. Token events from the creation block to head, via `eth_getLogs` in 50,000-block chunks (publicnode).
 
-The free log provider keeps roughly the last two months of history. For older tokens or policies, the page reports partial history. In that case the creator and launch contract are still checked with `hasRole`, but the grade stays "Inconclusive" rather than claiming the token is ownerless. To use your own archive provider:
+The free log provider keeps roughly the last month of history (measured 2026-12-24). For older tokens or policies, the page reports partial history. In that case the creator and launch contract are still checked with `hasRole`, but the grade stays "Inconclusive" rather than claiming the token is ownerless. To use your own archive provider:
 
 ```
 https://<host>/?logsRpc=https://your-archive-rpc&chunk=10000#/base/0xb200…

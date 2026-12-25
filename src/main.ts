@@ -2,7 +2,8 @@
 // with textContent only; nothing goes through innerHTML.
 import { ROLE_NAMES, SCOPE_NAMES, type RoleName, type ScopeName } from "./b20.ts";
 import { contextFor, loadIndex, rowFlags, rowTime, type LoadedIndex } from "./feed.ts";
-import { blockTime, CLONE_WARN } from "./indexer.ts";
+import { blockTime } from "./blocktime.ts";
+import { CLONE_WARN } from "./indexer.ts";
 import { checkWallet, inspectToken, NotB20Error } from "./inspect.ts";
 import { makeRpc, type NetworkId, type Rpc } from "./rpc.ts";
 import type { Account, PolicyState, TokenSnapshot } from "./types.ts";
@@ -314,6 +315,8 @@ async function showFeed(rpc: Rpc, me: number) {
   const flagged = (f: ReturnType<typeof rowFlags>) => !!(f.imitates || f.trick || f.brandClaim || (f.clones ?? 0) >= CLONE_WARN || (f.serial ?? 0) >= 10);
   const now = Math.floor(Date.now() / 1000);
   const day = rows.filter((x) => now - rowTime(idx, x.r) < 86_400);
+  const hours = Math.round((now - idx.since) / 3600);
+  const span = hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
 
   // Most-copied symbols in the window, by how many tokens used them recently.
   const copies = new Map<string, number>();
@@ -327,15 +330,15 @@ async function showFeed(rpc: Rpc, me: number) {
   const stats = h("div", { class: "panel" },
     h("h2", {}, `New B20 tokens on ${rpc.network === "base" ? "Base" : "Base Sepolia"}`),
     h("div", { class: "stats" },
-      stat("created in the last 24h", day.length.toLocaleString("en-US")),
+      stat(`created in the last ${Math.min(24, hours)}h`, day.length.toLocaleString("en-US")),
       stat("created straight from the factory", pctOf(day.filter((x) => !x.r[7]).length, day.length)),
       stat("carry a warning", pctOf(day.filter((x) => flagged(x.flags)).length, day.length)),
       stat("stablecoins", day.filter((x) => x.r[2] === 1).length.toLocaleString("en-US")),
     ),
-    topCopies.length > 0 && h("p", { class: "copies" }, h("span", { class: "label" }, "Most copied this week: "), ...topCopies.map(([sym, n]) => h("span", { class: "chip" }, `${sym} ×${n}`))),
+    topCopies.length > 0 && h("p", { class: "copies" }, h("span", { class: "label" }, `Most copied in the last ${span}: `), ...topCopies.map(([sym, n]) => h("span", { class: "chip" }, `${sym} ×${n}`))),
     h("p", { class: "none small" },
-      `Last ${7} days, newest first. Index updated ${updated} min ago and topped up live from the chain. `,
-      `It covers tokens created since ${new Date(blockTime(idx.meta, idx.meta.fromBlock) * 1000).toISOString().slice(0, 10)}.`),
+      `Last ${span}, newest first. Index updated ${updated} min ago and topped up live from the chain. `,
+      `It covers tokens created since ${new Date(blockTime(idx.timeline, idx.meta.fromBlock) * 1000).toISOString().slice(0, 10)}.`),
   );
 
   let filter: FeedFilter = "all";

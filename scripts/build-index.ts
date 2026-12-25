@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { makeRpc, type NetworkId } from "../src/rpc.ts";
+import { extendTimeline, knownTimes, timelineOf } from "../src/blocktime.ts";
 import { ENTRY_POINTS, derive, firstReadableBlock, resolveCreators, scanFactory, type IndexMeta, type Row } from "../src/indexer.ts";
 
 const [outDir, net = "base", ...rest] = process.argv.slice(2);
@@ -63,16 +64,23 @@ if (bundled.length) {
   log(`re-resolved ${bundled.length} tokens created through 4337 bundles`);
 }
 
-const anchorBlock = await rpc.state.getBlock({ blockNumber: toBlock });
+// The archive endpoints are only needed when a first build has to look far back.
+const timeAt = async (block: number) => {
+  const q = { blockNumber: BigInt(block) };
+  return Number((await rpc.state.getBlock(q).catch(() => rpc.archive.getBlock(q))).timestamp);
+};
+const anchor = { block: Number(toBlock), timestamp: await timeAt(Number(toBlock)) };
+const timeline = await extendTimeline(prevMeta ? timelineOf(prevMeta) : knownTimes(network, anchor.block), anchor, timeAt);
 const meta: IndexMeta = {
   network,
   fromBlock: coverageFrom,
   toBlock: Number(toBlock),
   count: rows.length,
   updatedAt: new Date().toISOString(),
-  anchor: { block: Number(toBlock), timestamp: Number(anchorBlock.timestamp) },
+  anchor,
+  timeline,
 };
-const d = derive(rows, meta.toBlock);
+const d = derive(rows, timeline);
 write("tokens.json", rows);
 write("recent.json", d.recent);
 write("symbols.json", d.symbols);

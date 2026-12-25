@@ -3,6 +3,12 @@ import { base, baseSepolia } from "viem/chains";
 
 export type NetworkId = "base" | "base-sepolia";
 
+export interface BlockTime {
+  block: number;
+  /** Unix seconds, as stored in the block. */
+  timestamp: number;
+}
+
 interface NetworkConfig {
   chain: typeof base | typeof baseSepolia;
   /** Latest-state reads. */
@@ -13,6 +19,8 @@ interface NetworkConfig {
   logsRpc: { url: string; chunk: number };
   /** No B20 exists before this block (a little before the Beryl activation). */
   b20Floor: bigint;
+  /** The floor block, then every block where the spacing changed. Read from the chain on 2026-12-24. */
+  blockTimes: BlockTime[];
   explorer: string;
 }
 
@@ -23,14 +31,23 @@ export const NETWORKS: Record<NetworkId, NetworkConfig> = {
     archiveRpcs: ["https://base.drpc.org", "https://mainnet.base.org"],
     logsRpc: { url: "https://base-rpc.publicnode.com", chunk: 50_000 },
     b20Floor: 47_700_000n, // Beryl: 2026-06-25
+    blockTimes: [
+      { block: 47_700_000, timestamp: 1_782_189_347 }, // 2026-06-23 04:35:47 UTC, 2 s blocks
+      { block: 53_556_127, timestamp: 1_793_901_601 }, // 2026-11-05 18:00:01 UTC, 0.2 s from here
+    ],
     explorer: "https://basescan.org",
   },
   "base-sepolia": {
     chain: baseSepolia,
     stateRpcs: ["https://base-sepolia-rpc.publicnode.com", "https://sepolia.base.org"],
-    archiveRpcs: ["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com"],
+    // The first two no longer serve block headers older than about a month; Tenderly does.
+    archiveRpcs: ["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com", "https://base-sepolia.gateway.tenderly.co"],
     logsRpc: { url: "https://base-sepolia-rpc.publicnode.com", chunk: 50_000 },
-    b20Floor: 46_500_000n, // Beryl: 2026-06-18
+    b20Floor: 43_000_000n, // Beryl: 2026-06-18
+    blockTimes: [
+      { block: 43_000_000, timestamp: 1_781_768_288 }, // 2026-06-18 07:38:08 UTC, 2 s blocks
+      { block: 48_418_656, timestamp: 1_792_605_600 }, // 2026-10-21 18:00:00 UTC, 0.2 s from here
+    ],
     explorer: "https://sepolia.basescan.org",
   },
 };

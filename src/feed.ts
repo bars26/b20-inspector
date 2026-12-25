@@ -2,7 +2,8 @@
 // and answers per-token questions (clones, serial deployers) for the feed and the verdict.
 import { getAddress, type Address } from "viem";
 import { claimsBrand, identityKey, imitates, unicodeTrick, type Canonical, type UnicodeTrick } from "./identity.ts";
-import { blockTime, resolveCreators, scanFactory, type CloneStats, type IndexMeta, type Row } from "./indexer.ts";
+import { blockTime, timelineOf, type Timeline } from "./blocktime.ts";
+import { RECENT_DAYS, resolveCreators, scanFactory, type CloneStats, type IndexMeta, type Row } from "./indexer.ts";
 import type { NetworkId, Rpc } from "./rpc.ts";
 
 const DEFAULT_DATA = "https://raw.githubusercontent.com/bars26/b20-inspector/data/index";
@@ -18,12 +19,14 @@ export const KNOWN_ISSUERS: Record<string, { label: string; uriPrefix: string }>
 
 export interface LoadedIndex {
   meta: IndexMeta;
-  /** Last RECENT_DAYS of tokens plus the live tail, newest first. */
+  /** Every token created after `since`, newest first, including the ones the index has not reached. */
   recent: Row[];
+  /** Unix seconds: RECENT_DAYS ago, or later when the published file does not reach that far back. */
+  since: number;
+  timeline: Timeline;
   symbols: CloneStats;
   names: CloneStats;
   deployers: Record<string, number>;
-  headBlock: number;
 }
 
 export interface IndexContext {
@@ -59,28 +62,34 @@ async function load(rpc: Rpc, dataBase: string): Promise<LoadedIndex> {
     get<CloneStats>("symbols.json"),
     get<CloneStats>("names.json"),
     get<Record<string, number>>("deployers.json"),
-    rpc.state.getBlockNumber(),
+    rpc.state.getBlock(),
   ]);
 
   // The published index trails the chain by up to one cron interval; read the gap directly.
   const tail: Row[] = [];
-  if (BigInt(meta.toBlock) < head) {
+  if (BigInt(meta.toBlock) < head.number) {
     try {
-      const { rows, hashes } = await scanFactory(rpc, BigInt(meta.toBlock) + 1n, head);
+      const { rows, hashes } = await scanFactory(rpc, BigInt(meta.toBlock) + 1n, head.number);
       await resolveCreators(rpc, rows, hashes, 4).catch(() => {});
       tail.push(...rows);
     } catch {
       /* the feed still works from the published index */
     }
   }
-  const all = recent.concat(tail.filter((t) => !recent.some((r) => r[0] === t[0])));
+  const now = { block: Number(head.number), timestamp: Number(head.timestamp) };
+  const timeline = now.block > meta.toBlock ? [...timelineOf(meta), now] : timelineOf(meta);
+  // Files without a timeline cut recent.json a fixed 302,400 blocks back, which is 17 hours at 0.2 s.
+  const oldest = blockTime(timeline, meta.timeline ? meta.fromBlock : meta.toBlock - 302_400);
+  const since = Math.max(oldest, Math.floor(Date.now() / 1000) - RECENT_DAYS * 86_400);
+  const known = new Set(recent.map((r) => r[0]));
+  const all = recent.concat(tail.filter((t) => !known.has(t[0]))).filter((r) => blockTime(timeline, r[1]) >= since);
   for (const r of tail) {
     bump(symbols, identityKey(r[4]), r);
     bump(names, identityKey(r[3]), r);
     if (r[6] && !r[7]) deployers[r[6]] = (deployers[r[6]] ?? 0) + 1;
   }
   all.sort((a, b) => b[1] - a[1]);
-  return { meta, recent: all, symbols, names, deployers, headBlock: Number(head) };
+  return { meta, recent: all, since, timeline, symbols, names, deployers };
 }
 
 function bump(stats: CloneStats, key: string, r: Row) {
@@ -94,14 +103,14 @@ function bump(stats: CloneStats, key: string, r: Row) {
 function clones(stats: CloneStats, key: string, idx: LoadedIndex) {
   const s = stats[key];
   if (!s || s[0] < 2) return undefined;
-  return { count: s[0], first: getAddress(s[1]), firstBlock: s[2], firstTime: blockTime(idx.meta, s[2]) };
+  return { count: s[0], first: getAddress(s[1]), firstBlock: s[2], firstTime: blockTime(idx.timeline, s[2]) };
 }
 
 /** `creator` should be passed only for direct launches; behind a launch contract the sender may be a relayer. */
 export function contextFor(idx: LoadedIndex, t: { name: string; symbol: string; creator?: Address }): IndexContext {
   return {
     coverageFrom: idx.meta.fromBlock,
-    coverageFromTime: blockTime(idx.meta, idx.meta.fromBlock),
+    coverageFromTime: blockTime(idx.timeline, idx.meta.fromBlock),
     symbolClones: clones(idx.symbols, identityKey(t.symbol), idx),
     nameClones: clones(idx.names, identityKey(t.name), idx),
     deployerLaunches: t.creator ? idx.deployers[t.creator] : undefined,
@@ -132,6 +141,6 @@ export function rowFlags(idx: LoadedIndex, r: Row): RowFlags {
   };
 }
 
-export const rowTime = (idx: LoadedIndex, r: Row) => blockTime(idx.meta, r[1]);
+export const rowTime = (idx: LoadedIndex, r: Row) => blockTime(idx.timeline, r[1]);
 
 export type { NetworkId };
